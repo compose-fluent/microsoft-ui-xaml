@@ -19,6 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         framework: [winui, uwp]
+        host: [win-x64, win-arm64]
+        include:
+          - host: win-x64
+            platform: x64
+            output: amd64fre
+          - host: win-arm64
+            platform: ARM64
+            output: arm64fre
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
@@ -33,16 +41,17 @@ jobs:
         id: sdk
         shell: pwsh
         run: |
+          $arch = '${{ matrix.host }}'.Substring(4)
           $kitRoot = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots').KitsRoot10
           $sdk = Get-ChildItem -LiteralPath (Join-Path $kitRoot 'References') -Directory |
             Where-Object {
-              (Test-Path -LiteralPath (Join-Path $kitRoot "bin/$($_.Name)/XamlCompiler/x64/GenXbf.dll")) -or
-              (Test-Path -LiteralPath (Join-Path $kitRoot "bin/$($_.Name)/x64/GenXbf.dll"))
+              (Test-Path -LiteralPath (Join-Path $kitRoot "bin/$($_.Name)/XamlCompiler/$arch/GenXbf.dll")) -or
+              (Test-Path -LiteralPath (Join-Path $kitRoot "bin/$($_.Name)/$arch/GenXbf.dll"))
             } |
             Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-          if (!$sdk) { throw 'No installed Windows SDK has both reference contracts and the x64 UWP GenXbf compiler.' }
+          if (!$sdk) { throw 'No installed Windows SDK has both reference contracts and the selected UWP GenXbf compiler.' }
           $genXbf = Join-Path $kitRoot "bin/$($sdk.Name)/XamlCompiler"
-          if (!(Test-Path -LiteralPath (Join-Path $genXbf 'x64/GenXbf.dll'))) { $genXbf = Join-Path $kitRoot "bin/$($sdk.Name)" }
+          if (!(Test-Path -LiteralPath (Join-Path $genXbf "$arch/GenXbf.dll"))) { $genXbf = Join-Path $kitRoot "bin/$($sdk.Name)" }
           "version=$($sdk.Name)" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
           "KOTLIN_UWP_SDK_REFERENCES=$($sdk.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
           "KOTLIN_UWP_GENXBF=$genXbf" | Add-Content -LiteralPath $env:GITHUB_ENV
@@ -53,9 +62,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'MSBuildCache restore failed' }
           $packages = @{
             'Microsoft.Windows.SDK.Contracts' = '10.0.26100.1742'
-            'Microsoft.WindowsAppSDK.WinUI' = '2.3.9'
-            'Microsoft.WindowsAppSDK.Foundation' = '2.3.12'
-            'Microsoft.WindowsAppSDK.InteractiveExperiences' = '2.1.9'
+            'Microsoft.WindowsAppSDK.WinUI' = '2.7.2'
+            'Microsoft.WindowsAppSDK.Foundation' = '2.7.2'
+            'Microsoft.WindowsAppSDK.InteractiveExperiences' = '2.7.2'
           }
           foreach ($entry in $packages.GetEnumerator()) {
             nuget install $entry.Key -Version $entry.Value -OutputDirectory BuildOutput/ci-packages -Source https://api.nuget.org/v3/index.json -NonInteractive
@@ -73,8 +82,8 @@ jobs:
             $config.sdk = @{ version = $sdk; rollForward = 'disable'; allowPrerelease = $false }
             $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
           }
-          $common = @('/restore', '/p:Configuration=Release', '/p:Platform=x64', '/p:IsInternalWinUIBuild=false', '/p:KotlinXamlFramework=${{ matrix.framework }}', "/p:NugetPackageDirectory=$env:USERPROFILE\.nuget\packages", "/p:RestorePackagesPath=$env:USERPROFILE\.nuget\packages", '/p:RestoreSources=https://api.nuget.org/v3/index.json', "/p:MSBuildCachePackageRoot=$pwd\packages\Microsoft.MSBuildCache.Local.0.1.268-preview", '/verbosity:minimal', '/nologo')
-          msbuild src/XamlCompiler/Exe/Microsoft.UI.Xaml.Markup.Compiler.Executable.csproj /p:PlatformTarget=x64 /p:Prefer32Bit=false @common
+          $common = @('/restore', '/p:Configuration=Release', '/p:Platform=${{ matrix.platform }}', '/p:PlatformTarget=${{ matrix.platform }}', '/p:Prefer32Bit=false', '/p:IsInternalWinUIBuild=false', '/p:KotlinXamlFramework=${{ matrix.framework }}', "/p:NugetPackageDirectory=$env:USERPROFILE\.nuget\packages", "/p:RestorePackagesPath=$env:USERPROFILE\.nuget\packages", '/p:RestoreSources=https://api.nuget.org/v3/index.json', "/p:MSBuildCachePackageRoot=$pwd\packages\Microsoft.MSBuildCache.Local.0.1.268-preview", '/verbosity:minimal', '/nologo')
+          msbuild src/XamlCompiler/Exe/Microsoft.UI.Xaml.Markup.Compiler.Executable.csproj @common
           if ($LASTEXITCODE) { throw 'Executable build failed' }
           msbuild src/XamlCompiler/Microsoft.UI.Xaml.Markup.Compiler.csproj @common
           if ($LASTEXITCODE) { throw 'Shared compiler build failed' }
@@ -84,17 +93,17 @@ jobs:
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME -replace '^kotlin-xamlc-v', '' } else { "0.1.0-ci.$env:GITHUB_RUN_NUMBER" }
           $sdkOptions = @{}
           if ('${{ matrix.framework }}' -eq 'uwp') { $sdkOptions.WindowsSdkVersions = @('${{ steps.sdk.outputs.version }}') }
-          ./src/XamlCompiler/Tools/Package-KotlinXamlCompiler.ps1 -CompilerDirectory BuildOutput/obj/amd64fre/src/XamlCompiler/Exe/Microsoft.UI.Xaml.Markup.Compiler.Executable -Version $version -OutputDirectory BuildOutput/kotlin-release -Framework '${{ matrix.framework }}' @sdkOptions
-      - name: Run packaged Kotlin compiler and existing CSharp / CppWinRT regression
+          ./src/XamlCompiler/Tools/Package-KotlinXamlCompiler.ps1 -CompilerDirectory BuildOutput/obj/${{ matrix.output }}/src/XamlCompiler/Exe/Microsoft.UI.Xaml.Markup.Compiler.Executable -Version $version -OutputDirectory BuildOutput/kotlin-release -Framework '${{ matrix.framework }}' -HostArch '${{ matrix.host }}' @sdkOptions
+      - name: Verify packages and run x64 compiler regressions
         shell: pwsh
         run: |
           $refs = @(
             "$pwd/BuildOutput/ci-packages/Microsoft.Windows.SDK.Contracts.10.0.26100.1742/ref/netstandard2.0",
-            "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.WinUI.2.3.9/metadata",
-            "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.Foundation.2.3.12/metadata",
-            "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.InteractiveExperiences.2.1.9/metadata/10.0.18362.0"
+            "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.WinUI.2.7.2/metadata",
+            "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.Foundation.2.7.2/metadata",
+            "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.2/metadata/10.0.18362.0"
           )
-          $genXbf = "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.WinUI.2.3.9/tools"
+          $genXbf = "$pwd/BuildOutput/ci-packages/Microsoft.WindowsAppSDK.WinUI.2.7.2/tools"
           if ('${{ matrix.framework }}' -eq 'uwp') {
             $refs = @(Get-ChildItem -LiteralPath $env:KOTLIN_UWP_SDK_REFERENCES -Filter '*.winmd' -Recurse | ForEach-Object DirectoryName | Sort-Object -Unique)
             $genXbf = $env:KOTLIN_UWP_GENXBF
@@ -103,24 +112,31 @@ jobs:
           $unpacked = Join-Path $repo 'BuildOutput/kotlin-release-check'
           $archive = @(Get-ChildItem BuildOutput/kotlin-release -Filter '*.zip')
           if ($archive.Count -ne 1) { throw 'Expected one compiler archive' }
+          $digest = (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash
+          if ((Get-Content -LiteralPath "$($archive[0].FullName).sha256") -ne "$digest  $($archive[0].Name)") { throw 'Invalid archive checksum' }
           Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $unpacked
           $manifest = Get-Content -LiteralPath "$unpacked/kotlin-xamlc.json" -Raw | ConvertFrom-Json
+          if ($manifest.protocolVersion -ne 4 -or $manifest.host -ne '${{ matrix.host }}' -or
+              $manifest.compatibility.genXbfHost -ne $manifest.host -or '${{ matrix.framework }}' -notin $manifest.compatibility.frameworks -or
+              !$manifest.files.'XamlCompiler.exe') { throw 'Invalid compiler manifest' }
+          ./src/XamlCompiler/Tools/Test-CompilerArchitecture.ps1 -Compiler "$unpacked/XamlCompiler.exe" -HostArch '${{ matrix.host }}'
           if ($manifest.runtime.kind -ne 'net-framework' -or $manifest.runtime.minimumVersion -ne '4.7.2') { throw 'Missing compiler runtime prerequisite' }
           foreach ($file in $manifest.files.psobject.Properties) {
             if ((Get-FileHash -LiteralPath (Join-Path $unpacked $file.Name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.Value) { throw "Invalid packaged file: $($file.Name)" }
           }
+          if ('${{ matrix.host }}' -eq 'win-arm64') { return }
           Push-Location $unpacked
           try {
             & "$repo/src/XamlCompiler/Tests/Kotlin/Test-DeclarationIndex.ps1" -Compiler "$unpacked/XamlCompiler.exe" -ReferenceDirectories $refs -OutputDirectory "$repo/BuildOutput/kotlin-tests" -Framework '${{ matrix.framework }}' -GenXbfDirectory $genXbf
           } finally { Pop-Location }
       - uses: actions/upload-artifact@v4
         with:
-          name: kotlin-xamlc-${{ matrix.framework }}-win-x64
+          name: kotlin-xamlc-${{ matrix.framework }}-${{ matrix.host }}
           path: |
             BuildOutput/kotlin-release/*.zip
             BuildOutput/kotlin-release/*.sha256
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.host == 'win-x64'
         with:
           name: kotlin-xamlc-${{ matrix.framework }}-test-results
           path: BuildOutput/kotlin-tests
@@ -134,16 +150,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: kotlin-xamlc-*-win-x64
+          pattern: kotlin-xamlc-*-win-*
           merge-multiple: true
           path: BuildOutput/kotlin-release
-      - name: Publish both framework compilers
+      - name: Publish all four compiler packages
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $assets = @(Get-ChildItem BuildOutput/kotlin-release -File | Where-Object { $_.Name -match '\.(zip|sha256)$' } | ForEach-Object FullName)
+          if (@($assets -like '*.zip').Count -ne 4 -or @($assets -like '*.zip.sha256').Count -ne 4) { throw 'Expected four ZIPs and four checksums' }
           $releaseOptions = @()
           if (($env:GITHUB_REF_NAME -replace '^kotlin-xamlc-v', '') -match '-') { $releaseOptions += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME @assets @releaseOptions --verify-tag --title $env:GITHUB_REF_NAME --notes 'Kotlin XamlCompiler protocol v3 for WinUI and UWP: x:Properties, typed compiled bindings, template scopes, x:Phase and deferred elements. Select the matching framework archive; GenXbf comes from its Windows App SDK package or Windows SDK.'
+          gh release create $env:GITHUB_REF_NAME @assets @releaseOptions --verify-tag --title $env:GITHUB_REF_NAME --notes 'Kotlin XamlCompiler Protocol v4 for WinUI 3 2.7.2 and UWP on win-x64 and win-arm64. Adds x:FieldModifier, conditional XAML, overloaded and suspend event handlers. Supply GenXbf from the corresponding Windows App SDK or Windows SDK.'
           if ($LASTEXITCODE) { throw 'Release upload failed' }

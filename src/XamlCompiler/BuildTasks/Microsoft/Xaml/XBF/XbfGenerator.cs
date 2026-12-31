@@ -69,7 +69,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.XBF
             }
 
             // No path was given to the Xaml Compiler.
-            if (string.IsNullOrWhiteSpace(this.projectInfo.GenXbf32Path))
+            if (string.IsNullOrWhiteSpace(dllPath))
             {
                 this.XbfErrors.Add(new XbfGeneration_NoWindowsSdk());
                 return false;
