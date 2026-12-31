@@ -6,7 +6,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
 {
     public sealed class KotlinXamlImplementationPlan
     {
-        public int SchemaVersion { get; set; } = 3;
+        public int SchemaVersion { get; set; } = 4;
         public string DeclarationFingerprint { get; set; }
         public KotlinXamlDeclarationIndex Declarations { get; set; }
     }
@@ -27,6 +27,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
     public sealed class KotlinXamlHandlerSymbol
     {
         public string Name { get; set; }
+        public bool IsSuspend { get; set; }
         public string ReturnTypeName { get; set; }
         public List<string> ParameterTypeNames { get; set; }
     }
@@ -34,7 +35,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
     // Language-neutral WinRT names are intentional. Kotlin projection mapping belongs to kotlin-winrt.
     public sealed class KotlinXamlDeclarationIndex
     {
-        public int SchemaVersion { get; set; } = 3;
+        public int SchemaVersion { get; set; } = 4;
         public List<KotlinXamlPageDeclaration> Pages { get; set; } = new List<KotlinXamlPageDeclaration>();
         public List<string> Resources { get; set; } = new List<string>();
         public string Framework { get; set; } = "winui";
@@ -64,10 +65,20 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
         public KotlinXamlSourceLocation Location { get; set; }
     }
 
+    public sealed class KotlinXamlApiInformation
+    {
+        public string MemberName { get; set; }
+        public string UniqueName { get; set; }
+        public bool Inverted { get; set; }
+        public List<string> Parameters { get; set; }
+    }
+
     public sealed class KotlinXamlConnectionDeclaration
     {
+        public KotlinXamlApiInformation ApiInformation { get; set; }
         public int Id { get; set; }
         public string TypeName { get; set; }
+        public string FieldModifier { get; set; }
         public string FieldName { get; set; }
         public string ElementName { get; set; }
         public int ScopeId { get; set; }
@@ -85,6 +96,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
 
     public sealed class KotlinXamlBindingDeclaration
     {
+        public KotlinXamlApiInformation ApiInformation { get; set; }
         public string Name { get; set; }
         public string DeclaringTypeName { get; set; }
         public string TypeName { get; set; }
@@ -118,6 +130,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
 
     public sealed class KotlinXamlEventDeclaration
     {
+        public KotlinXamlApiInformation ApiInformation { get; set; }
         public string Name { get; set; }
         public string HandlerName { get; set; }
         public string DeclaringTypeName { get; set; }

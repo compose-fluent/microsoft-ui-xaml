@@ -30,6 +30,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         public bool IsValueType { get; private set; }
         public bool IsDeprecated { get; private set; }
         public LanguageSpecificString _fieldModifier;
+        public string ExplicitFieldModifier { get; private set; }
 
         private XamlType _xamlType;
 
@@ -46,6 +47,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             if (fieldModifierMember != null)
             {
                 string modifier = DomHelper.GetStringValueOfProperty(fieldModifierMember);
+                ExplicitFieldModifier = modifier?.ToLowerInvariant();
                 _fieldModifier = new LanguageSpecificString(
                     () => modifier.ToLower(),
                     () => modifier.ToLower(),
@@ -82,6 +84,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             if (fieldModifierMember != null)
             {
                 string modifier = DomHelper.GetStringValueOfProperty(fieldModifierMember);
+                ExplicitFieldModifier = modifier?.ToLowerInvariant();
                 _fieldModifier = new LanguageSpecificString(() => modifier);
             }
         }

@@ -16,6 +16,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             { "IsApiContractNotPresent",    new ApiInformationMethod("IsApiContractPresent", false) },
             { "IsPropertyPresent",          new ApiInformationMethod("IsPropertyPresent", true) },
             { "IsPropertyNotPresent",       new ApiInformationMethod("IsPropertyPresent", false) },
+            { "IsEventPresent", new ApiInformationMethod("IsEventPresent", true) },
+            { "IsMethodPresent", new ApiInformationMethod("IsMethodPresent", true) },
+            { "IsEnumNamedValuePresent", new ApiInformationMethod("IsEnumNamedValuePresent", true) },
             { "IsTypePresent",              new ApiInformationMethod("IsTypePresent", true) },
             { "IsTypeNotPresent",           new ApiInformationMethod("IsTypePresent", false) },
         };
@@ -25,6 +28,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         {
             { "IsApiContractPresent2",  new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(ushort)) }},
             { "IsApiContractPresent3",  new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(ushort)), new ApiInformationParameter(typeof(ushort)) }},
+            { "IsEventPresent2", new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(string)) }},
+            { "IsMethodPresent2", new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(string)) }},
+            { "IsEnumNamedValuePresent2", new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(string)) }},
+            { "IsMethodPresent3", new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(uint)) }},
             { "IsTypePresent1",         new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)) }},
             { "IsPropertyPresent2",     new List<ApiInformationParameter>() { new ApiInformationParameter(typeof(string)), new ApiInformationParameter(typeof(string)) }},
         };

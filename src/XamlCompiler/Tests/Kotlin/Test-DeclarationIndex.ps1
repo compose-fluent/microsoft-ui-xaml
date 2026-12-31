@@ -61,7 +61,7 @@ function Assert([bool] $condition, [string] $message) {
 }
 $first = (Compile 'first').KotlinDeclarations
 Assert ($first.Framework -eq $Framework) 'Incorrect XAML framework.'
-Assert ($first.SchemaVersion -eq 3) 'Missing protocol version.'
+Assert ($first.SchemaVersion -eq 4) 'Missing protocol version.'
 Assert ($first.Pages.Count -eq 1) 'Expected exactly one page.'
 $page = $first.Pages[0]
 Assert ($page.ClassName -eq 'probe.MainPage') 'Incorrect x:Class.'
@@ -86,6 +86,18 @@ $inputs.KotlinSymbols = @{
     }) })
 }
 $null = Compile 'valid-handler'
+Assert ($null -eq $button.FieldModifier -and 'field-modifier' -notin $page.Features) 'Implicit modifier exported.'
+$symbols = $inputs.KotlinSymbols.Pages[0]
+$ordinary = $symbols.Handlers[0]
+$symbols.Handlers += @{ Name = 'onClick'; ReturnTypeName = 'System.Void'; ParameterTypeNames = @('System.String') }
+$null = Compile 'unique-overload'
+$symbols.Handlers += @{ Name = 'onClick'; ReturnTypeName = 'System.Void'; ParameterTypeNames = @('System.Object', 'System.Object') }
+$ambiguous = Compile 'ambiguous-overload' 1
+Assert (($ambiguous.MSBuildLogEntries | Where-Object Type -EQ 2).Message -match 'ambiguous') 'Ambiguous overload accepted.'
+$symbols.Handlers = @(@{ Name = 'onClick'; IsSuspend = $true; ReturnTypeName = 'kotlin.Unit'
+    ParameterTypeNames = $ordinary.ParameterTypeNames })
+$null = Compile 'suspend-handler'
+$symbols.Handlers = @($ordinary)
 $inputs.KotlinSymbols.Declarations.Framework = if ($Framework -eq 'uwp') { 'winui' } else { 'uwp' }
 $wrongFramework = Compile 'wrong-framework-symbols' 1
 Assert (($wrongFramework.MSBuildLogEntries | Where-Object Type -EQ 2).Message -match 'changed after semantic') 'Symbols from another framework were accepted.'
@@ -108,6 +120,73 @@ Assert (@($renamed.Pages[0].Connections | Where-Object FieldName -EQ 'renamedBut
 $bound = (Compile 'compiled-binding').KotlinDeclarations
 $binding = @($bound.Pages[0].Connections | Where-Object FieldName -EQ 'myButton')[0].Bindings[0]
 Assert ($binding.Name -eq 'Content' -and $binding.Expression.Name -eq 'Value' -and $binding.Mode -eq 'OneTime') 'Compiled binding expression was not exported.'
+
+$conditionalXaml = @'
+<Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+      mc:Ignorable="d" d:DesignWidth="320" d:DesignHeight="480" d:DataContext="{d:DesignInstance Sample}"
+      xmlns:contract="http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsApiContractPresent(Windows.Foundation.UniversalApiContract, 5)"
+      xmlns:available="http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsTypePresent(Windows.Foundation.Uri)"
+      xmlns:evt="http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsEventPresent(Windows.Foundation.MemoryBufferReference,Closed)"
+      xmlns:method="http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsMethodPresent(Windows.Foundation.Uri,CombineUri,1)"
+      xmlns:value="http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsEnumNamedValuePresent(Windows.Foundation.AsyncStatus,Started)"
+      xmlns:missing="http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsTypeNotPresent(Windows.Foundation.Uri)"
+      x:Class="probe.MainPage">
+  <StackPanel>
+    <contract:Button x:Name="guarded" x:FieldModifier="public" Click="onClick" />
+    <Button x:Name="members" available:Click="onClick" missing:Content="{x:Bind Value}" />
+    <evt:Button x:Name="eventCheck" />
+    <method:Button x:Name="methodCheck" />
+    <value:Button x:Name="enumCheck" />
+  </StackPanel>
+</Page>
+'@
+[IO.File]::WriteAllText($pagePath, $conditionalXaml)
+$conditional = (Compile 'conditionals').KotlinDeclarations
+$features = $conditional.Pages[0].Features
+Assert ('conditionals' -in $features -and 'field-modifier' -in $features) 'Missing conditional or field features.'
+$guarded = $conditional.Pages[0].Connections | Where-Object FieldName -EQ 'guarded'
+Assert ($guarded.FieldModifier -ceq 'public') 'Missing explicit field modifier.'
+$api = $guarded.ApiInformation
+Assert ($api.MemberName -ceq 'IsApiContractPresent' -and !$api.Inverted -and
+    ($api.Parameters -join ',') -ceq 'Windows.Foundation.UniversalApiContract,5' -and
+    $guarded.Events[0].ApiInformation.UniqueName -ceq $api.UniqueName) 'Incorrect element or inherited event condition.'
+$conditions = $conditional.Pages[0].Connections.ApiInformation
+Assert ('IsEventPresent' -in $conditions.MemberName -and 'IsEnumNamedValuePresent' -in $conditions.MemberName -and
+    'IsMethodPresent_Windows.Foundation.Uri_CombineUri_1' -in $conditions.UniqueName) 'Missing API predicates.'
+$members = $conditional.Pages[0].Connections | Where-Object FieldName -EQ 'members'
+Assert ($members.Events[0].ApiInformation.MemberName -ceq 'IsTypePresent' -and
+    $members.Events[0].ApiInformation.Parameters[0] -ceq 'Windows.Foundation.Uri') 'Missing event condition.'
+Assert ($members.Bindings[0].ApiInformation.Inverted) 'Missing inverted binding condition.'
+$inputs.KotlinSymbols = @{ SchemaVersion = 4; DeclarationFingerprint = ('e' * 64); Declarations = $conditional
+    Pages = @(@{ ClassName = 'probe.MainPage'; Handlers = @($ordinary) }) }
+$null = Compile 'conditional-symbols'
+$guarded.FieldModifier = 'private'
+$changed = Compile 'stale-modifier' 1
+Assert (($changed.MSBuildLogEntries | Where-Object Type -EQ 2).Message -match 'changed after semantic') 'Stale modifier accepted.'
+$guarded.FieldModifier = 'public'
+$members.Bindings[0].ApiInformation.Inverted = $false
+$changed = Compile 'stale-condition' 1
+Assert (($changed.MSBuildLogEntries | Where-Object Type -EQ 2).Message -match 'changed after semantic') 'Stale condition accepted.'
+$inputs.Remove('KotlinSymbols')
+
+# Build a real referenced MarkupExtension so pass 1 can resolve its base type.
+$contract = if ($Framework -eq 'uwp') { 'Windows.Foundation.UniversalApiContract.winmd' } else { 'Microsoft.UI.Xaml.winmd' }
+$metadata = $references.FullPath | Where-Object { [IO.Path]::GetFileName($_) -eq $contract } | Select-Object -First 1
+$source = Join-Path $root 'Greeting.cs'
+$assembly = Join-Path $root 'ProbeExtensions.dll'
+"namespace ProbeExtensions { public sealed class GreetingExtension : $xamlNamespace.Markup.MarkupExtension {
+    protected override object ProvideValue() { return `"Hello`"; }
+} }" | Set-Content -LiteralPath $source
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:library "/out:$assembly" "/reference:$metadata" $source
+if ($LASTEXITCODE) { throw 'MarkupExtension fixture build failed.' }
+$inputs.ReferenceAssemblies = $references + @{ ItemSpec = $assembly; FullPath = $assembly }
+[IO.File]::WriteAllText($pagePath, $xaml.Replace('Content="Click"', 'xmlns:ext="using:ProbeExtensions" Content="{ext:Greeting}"'))
+$extension = (Compile 'markup-extension').KotlinDeclarations
+Assert ('myButton' -in $extension.Pages[0].Connections.FieldName) 'MarkupExtension disrupted declaration export.'
+$inputs.ReferenceAssemblies = $references
 
 $propertyXaml = $xaml.Replace('  <Button', @'
   <x:Properties>

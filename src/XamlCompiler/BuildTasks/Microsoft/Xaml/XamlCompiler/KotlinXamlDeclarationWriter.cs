@@ -26,12 +26,17 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 if (page?.Handlers == null) throw new ArgumentException($"Missing Kotlin symbols for {info.ClassName.FullName}.");
                 foreach (var assignment in info.PerXamlFileInfo.SelectMany(x => x.ConnectionIdElements).SelectMany(x => x.EventAssignments))
                 {
-                    var handlers = page.Handlers.Where(x => x.Name == assignment.HandlerName).ToList();
                     var invoke = assignment.EventType.UnderlyingType.GetMethod("Invoke");
-                    if (handlers.Count != 1 || invoke == null || handlers[0].ReturnTypeName != invoke.ReturnType.FullName ||
-                        handlers[0].ParameterTypeNames == null ||
-                        !HandlerParametersMatch(handlers[0].ParameterTypeNames, invoke.GetParameters().Select(x => x.ParameterType).ToList()))
-                        throw new ArgumentException($"Kotlin XAML {info.ClassName.FullName}({assignment.LineNumberInfo.StartLineNumber},{assignment.LineNumberInfo.StartLinePosition}): handler {assignment.HandlerName} does not match {assignment.EventType.StandardName}.");
+                    var parameters = invoke?.GetParameters().Select(x => x.ParameterType).ToList();
+                    int matches = invoke == null ? 0 : page.Handlers.Count(handler =>
+                        handler.Name == assignment.HandlerName &&
+                        (handler.IsSuspend ? invoke.ReturnType.FullName == "System.Void" : handler.ReturnTypeName == invoke.ReturnType.FullName) &&
+                        handler.ParameterTypeNames != null && HandlerParametersMatch(handler.ParameterTypeNames, parameters));
+                    if (matches != 1)
+                    {
+                        string reason = matches == 0 ? "does not match" : "is ambiguous for";
+                        throw new ArgumentException($"Kotlin XAML {info.ClassName.FullName}({assignment.LineNumberInfo.StartLineNumber},{assignment.LineNumberInfo.StartLinePosition}): handler {assignment.HandlerName} {reason} {assignment.EventType.StandardName}.");
+                    }
                 }
             }
         }
@@ -84,6 +89,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 foreach (var connection in page.Connections)
                 {
                     yield return connection.Id.ToString(); yield return connection.TypeName; yield return connection.FieldName;
+                    yield return connection.FieldModifier;
+                    foreach (var token in ConditionTokens(connection.ApiInformation)) yield return token;
                     yield return connection.ElementName; yield return connection.ScopeId.ToString();
                     yield return connection.IsScopeRoot.ToString(); yield return connection.IsTemplateChild.ToString();
                     yield return connection.DataTypeName;
@@ -94,6 +101,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     yield return connection.Events.Count.ToString();
                     foreach (var assignment in connection.Events)
                     {
+                        foreach (var token in ConditionTokens(assignment.ApiInformation)) yield return token;
                         yield return assignment.Name; yield return assignment.HandlerName;
                         yield return assignment.DeclaringTypeName; yield return assignment.DelegateTypeName;
                         yield return assignment.Location.Line.ToString(); yield return assignment.Location.Column.ToString();
@@ -101,6 +109,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     yield return connection.Bindings.Count.ToString();
                     foreach (var binding in connection.Bindings)
                     {
+                        foreach (var token in ConditionTokens(binding.ApiInformation)) yield return token;
                         yield return binding.Name; yield return binding.DeclaringTypeName; yield return binding.TypeName;
                         yield return binding.Mode; yield return binding.IsAttachable.ToString(); yield return binding.IsEvent.ToString();
                         yield return binding.IsLoad.ToString(); yield return binding.Phase.ToString();
@@ -115,6 +124,22 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 }
             }
         }
+        private static KotlinXamlApiInformation Condition(ApiInformation api) =>
+            api == null ? null : new KotlinXamlApiInformation {
+                MemberName = api.Method.MethodName, UniqueName = api.UniqueName,
+                Inverted = !api.Method.Condition,
+                Parameters = api.Parameters.Select(p => p.ParameterValue).ToList()
+            };
+
+        private static IEnumerable<string> ConditionTokens(KotlinXamlApiInformation api)
+        {
+            yield return (api != null).ToString();
+            if (api == null) yield break;
+            yield return api.MemberName; yield return api.UniqueName; yield return api.Inverted.ToString();
+            yield return api.Parameters.Count.ToString();
+            foreach (var parameter in api.Parameters) yield return parameter;
+        }
+
         private static IEnumerable<string> ExpressionTokens(KotlinXamlBindingExpression expression)
         {
             yield return (expression != null).ToString();
@@ -176,6 +201,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 {
                     var connection = new KotlinXamlConnectionDeclaration {
                         Id = element.ConnectionId, TypeName = element.Type?.UnderlyingType?.FullName,
+                        FieldModifier = element.FieldDefinition?.ExplicitFieldModifier,
+                        ApiInformation = Condition(element.ApiInformation),
                         FieldName = element.FieldDefinition?.FieldName, ElementName = element.ElementName,
                         ScopeId = element.BindUniverse.RootElement.ConnectionId, IsScopeRoot = element.IsBindingRoot,
                         // A DataTemplate's first child is a new binding root itself.
@@ -198,6 +225,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                         throw new NotSupportedException($"Kotlin XAML: unresolved connection type in {page.ResourcePath}.");
                     foreach (var assignment in element.EventAssignments.OrderBy(x => x.EventName, StringComparer.Ordinal))
                         connection.Events.Add(new KotlinXamlEventDeclaration {
+                            ApiInformation = Condition(assignment.ApiInformation),
                             Name = assignment.EventName, HandlerName = assignment.HandlerName,
                             DeclaringTypeName = assignment.DeclaringType.StandardName,
                             DelegateTypeName = assignment.EventType.StandardName, Location = Location(assignment.LineNumberInfo)
@@ -206,6 +234,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                         connection.Bindings.Add(Binding(assignment));
                     foreach (var assignment in element.BoundEventAssignments.OrderBy(x => x.MemberName, StringComparer.Ordinal))
                         connection.Bindings.Add(new KotlinXamlBindingDeclaration {
+                            ApiInformation = Condition(assignment.ApiInformation),
                             Name = assignment.MemberName, DeclaringTypeName = assignment.MemberDeclaringType.UnderlyingType.FullName,
                             TypeName = assignment.MemberType.UnderlyingType.FullName, Mode = "OneTime", IsEvent = true,
                             Expression = KotlinBindingExpressionWriter.Parse(assignment.BindingPath, assignment), Location = Location(assignment.LineNumberInfo)
@@ -219,6 +248,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 if (page.Connections.Any(x => x.IsTemplateChild)) page.Features.Add("templates");
                 if (page.Connections.Any(x => x.Phase != 0)) page.Features.Add("phased-bindings");
                 if (page.Connections.Any(x => x.CanBeInstantiatedLater)) page.Features.Add("deferred-elements");
+                if (page.Connections.Any(x => x.FieldModifier != null)) page.Features.Add("field-modifier");
+                if (page.Connections.Any(x => x.ApiInformation != null || x.Events.Any(e => e.ApiInformation != null) ||
+                    x.Bindings.Any(a => a.ApiInformation != null))) page.Features.Add("conditionals");
                 page.Features.Sort(StringComparer.Ordinal);
                 result.Pages.Add(page);
             }
@@ -226,6 +258,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         }
 
         private static KotlinXamlBindingDeclaration Binding(BindAssignment assignment) => new KotlinXamlBindingDeclaration {
+            ApiInformation = Condition(assignment.ApiInformation),
             Name = assignment.MemberName, DeclaringTypeName = assignment.MemberDeclaringType.UnderlyingType.FullName,
             TypeName = assignment.MemberType.UnderlyingType.FullName,
             Mode = assignment.IsTrackingTarget ? "TwoWay" : assignment.IsTrackingSource ? "OneWay" : "OneTime",
